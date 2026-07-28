@@ -66,24 +66,33 @@ resource cacheContainer 'Microsoft.Storage/contextCaches/contextCacheContainers@
   }
 }
 
-resource aoaiDeployment 'Microsoft.CognitiveServices/accounts/deployments@2026-03-15-preview' = {
-  parent: aoai
-  name: aoaiDeploymentName
+// The cache-linked deployment MUST go through a nested deployment (module). ARM runs RP
+// preflight validation for every resource in a template up-front, before any resource is
+// created. The Cognitive Services RP resolves contextCacheContainerId during preflight, so a
+// top-level deployment resource fails with 'The context cache container could not be found or
+// accessed' even though dependsOn is set.
+//
+// Nesting alone is NOT enough: if every module parameter is a compile-time constant, ARM expands
+// and preflights the nested template together with the parent. Deriving the container ID from a
+// runtime reference() forces ARM to defer the nested deployment (and its preflight) until the
+// container actually exists. reference(...,'Full').resourceId returns a provider-relative ID, so
+// it is prefixed with the resource group ID to form the fully qualified ARM resource ID the RP
+// requires.
+module aoaiDeployment 'modules/aoai-cache-deployment.bicep' = {
+  name: 'aoaiCacheDeployment'
+  params: {
+    aoaiAccountName: aoaiAccountName
+    aoaiDeploymentName: aoaiDeploymentName
+    modelName: modelName
+    modelVersion: modelVersion
+    // Intentional raw reference(): a symbolic .id is a compile-time constant, which would let ARM
+    // preflight this module together with the parent and fail before the container exists.
+    #disable-next-line use-resource-symbol-reference
+    contextCacheContainerId: '${resourceGroup().id}/providers/${reference(cacheContainer.id, '2026-01-01-preview', 'Full').resourceId}'
+  }
   dependsOn: [
     aoaiNew
   ]
-  sku: {
-    name: 'Standard'
-    capacity: 100
-  }
-  properties: {
-    model: {
-      format: 'OpenAI'
-      name: modelName
-      version: modelVersion
-    }
-    contextCacheContainerId: cacheContainer.id
-  }
 }
 
 resource openAiUserRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (assignRole) {
@@ -101,7 +110,7 @@ resource openAiUserRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = i
 
 output azureOpenAIAccountName string  = aoaiAccountName
 output azureOpenAIEndpoint string     = createAoai ? aoaiNew.properties.endpoint : aoai.properties.endpoint
-output aoaiDeploymentName string      = aoaiDeployment.name
+output aoaiDeploymentName string      = aoaiDeploymentName
 output contextCacheAccountName string = cacheAccount.name
 output contextCacheContainerId string = cacheContainer.id
 output modelName string               = modelName

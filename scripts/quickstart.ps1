@@ -329,10 +329,16 @@ try {
             Write-Info "Creating venv at .venv ..."
             & $demoPython -m venv $venv
         }
-        $venvPythonRelativePath = if ($IsWindows) { 'Scripts/python.exe' } else { 'bin/python' }
-        $demoPython = Join-Path $venv $venvPythonRelativePath
-        if (-not (Test-Path $demoPython)) {
-            throw "Virtual-environment Python not found at '$demoPython'. Remove '$venv' and re-run."
+        # Probe both layouts instead of branching on $IsWindows: that variable only exists in
+        # PowerShell 6+, so under Windows PowerShell 5.1 it is $null and the Linux path wins.
+        $venvPythonCandidates = @(
+            (Join-Path $venv (Join-Path 'Scripts' 'python.exe'))
+            (Join-Path $venv (Join-Path 'bin' 'python3'))
+            (Join-Path $venv (Join-Path 'bin' 'python'))
+        )
+        $demoPython = $venvPythonCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+        if (-not $demoPython) {
+            throw "Virtual-environment Python not found. Looked for: $($venvPythonCandidates -join ', '). Remove '$venv' and re-run."
         }
         Write-Info "Installing demo requirements (quiet)..."
         & $demoPython -m pip install -q -r requirements.txt
