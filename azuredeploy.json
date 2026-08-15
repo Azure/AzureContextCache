@@ -110,25 +110,62 @@
             }
         },
         {
-            "comments": "4. AOAI deployment linked to the cache container via contextCacheContainerId.",
-            "type": "Microsoft.CognitiveServices/accounts/deployments",
-            "apiVersion": "2026-03-15-preview",
-            "name": "[concat(variables('aoaiAccountName'), '/', variables('aoaiDeploymentName'))]",
+            "comments": "4. AOAI deployment linked to the cache container via contextCacheContainerId. This MUST live in a nested deployment: ARM runs RP preflight validation for every resource in a template up-front, before any resource is created. The Cognitive Services RP resolves contextCacheContainerId during preflight, so a top-level deployment resource fails with 'The context cache container could not be found or accessed' even though dependsOn is set. Nesting alone is not enough - if every nested parameter is a compile-time constant, ARM expands and preflights the nested template together with the parent. Deriving the container ID from a runtime reference() forces ARM to defer the nested deployment (and its preflight) until the container actually exists. Note reference(...,'Full').resourceId returns a provider-relative ID, so it is prefixed with resourceGroup().id to form the fully qualified ARM resource ID the RP requires.",
+            "type": "Microsoft.Resources/deployments",
+            "apiVersion": "2022-09-01",
+            "name": "aoaiCacheDeployment",
             "dependsOn": [
                 "[resourceId('Microsoft.CognitiveServices/accounts', variables('aoaiAccountName'))]",
                 "[resourceId('Microsoft.Storage/contextCaches/contextCacheContainers', variables('cacheAccountName'), variables('cacheContainerName'))]"
             ],
-            "sku": {
-                "name": "[variables('skuName')]",
-                "capacity": "[variables('skuCapacity')]"
-            },
             "properties": {
-                "model": {
-                    "format": "[variables('modelFormat')]",
-                    "name": "[variables('modelName')]",
-                    "version": "[variables('modelVersion')]"
+                "mode": "Incremental",
+                "expressionEvaluationOptions": {
+                    "scope": "Inner"
                 },
-                "contextCacheContainerId": "[variables('containerResourceId')]"
+                "parameters": {
+                    "aoaiAccountName": { "value": "[variables('aoaiAccountName')]" },
+                    "aoaiDeploymentName": { "value": "[variables('aoaiDeploymentName')]" },
+                    "skuName": { "value": "[variables('skuName')]" },
+                    "skuCapacity": { "value": "[variables('skuCapacity')]" },
+                    "modelFormat": { "value": "[variables('modelFormat')]" },
+                    "modelName": { "value": "[variables('modelName')]" },
+                    "modelVersion": { "value": "[variables('modelVersion')]" },
+                    "contextCacheContainerId": { "value": "[format('{0}/providers/{1}', resourceGroup().id, reference(resourceId('Microsoft.Storage/contextCaches/contextCacheContainers', variables('cacheAccountName'), variables('cacheContainerName')), '2026-01-01-preview', 'Full').resourceId)]" }
+                },
+                "template": {
+                    "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+                    "contentVersion": "1.0.0.0",
+                    "parameters": {
+                        "aoaiAccountName": { "type": "string" },
+                        "aoaiDeploymentName": { "type": "string" },
+                        "skuName": { "type": "string" },
+                        "skuCapacity": { "type": "int" },
+                        "modelFormat": { "type": "string" },
+                        "modelName": { "type": "string" },
+                        "modelVersion": { "type": "string" },
+                        "contextCacheContainerId": { "type": "string" }
+                    },
+                    "resources": [
+                        {
+                            "type": "Microsoft.CognitiveServices/accounts/deployments",
+                            "apiVersion": "2026-03-15-preview",
+                            "name": "[concat(parameters('aoaiAccountName'), '/', parameters('aoaiDeploymentName'))]",
+                            "sku": {
+                                "name": "[parameters('skuName')]",
+                                "capacity": "[parameters('skuCapacity')]"
+                            },
+                            "properties": {
+                                "model": {
+                                    "format": "[parameters('modelFormat')]",
+                                    "name": "[parameters('modelName')]",
+                                    "version": "[parameters('modelVersion')]"
+                                },
+                                "contextCacheContainerId": "[parameters('contextCacheContainerId')]"
+                            }
+                        }
+                    ]
+                }
             }
         },
         {
